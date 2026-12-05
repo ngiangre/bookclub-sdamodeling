@@ -138,7 +138,8 @@ $$\max_{\textcolor{#2E86DE}{x}} \; \mathbb{E}_{\textcolor{#E67E22}{F(W)}}\Big[\t
 -   Fresh pastries: each day $t$ has one demand, $W_t$
     - The $F$ distribution generates all the $W_t$ realizations
     - $F$ is cumulative: $F(w) = \text{Prob}[W \le w]$
--   $\mathbb{E}_F(x, W)$: the expected profit as a function of the decision $x$, with $W$ the unknown demand
+-   $F$ is the demand CDF, but its form is unknown, so we cannot compute the expected profit $\mathbb{E}_F[p\min\{x, W\} - cx]$ directly
+    - We only observe the demands $W_t$ it generates
 
 :::
 
@@ -328,9 +329,10 @@ $$p^{n+1}_k \;\propto\; \text{Prob}[W^{n+1} = w \mid \mu = \mu_k]\; p^n_k$$
 
 ## The shop owner's problem
 
--   A cafe buys pastries at $c = 3$ and sells them at $p = 5$; leftovers are thrown out
--   Each morning the owner must choose how many to stock, $x$, before seeing demand $W$
--   Over the next slides the owner moves from knowing $F$ to learning it; hover any point to trace the calculation
+-   A new cafe buys pastries at $c = 3$, sells them at $p = 5$, and discards leftovers
+-   Each morning the owner picks a stock $x$ before seeing demand $W$
+-   The best $x$ depends on the demand distribution $F$, which a new cafe doesn't know
+-   Over 30 days the owner learns $F$ from daily sales; hover any point to trace the calculation
 
 ```{r}
 #| label: example-setup
@@ -365,7 +367,7 @@ pF <- ggplot(dA, aes(x, F)) +
                          size = 2.4, color = "#8E44AD") +
   annotate("point", x = xstar.k, y = (p - cst) / p, size = 3.5, color = "#B03A2E") +
   annotate("text", x = mean(range(xk)), y = 0.2, fontface = 2, size = 3.6,
-           label = "Known F\nF^W(x) = Prob[W ≤ x]") +
+           label = "Known F: Poisson(μ = 8)\nF^W(x) = Prob[W ≤ x]") +
   labs(x = "Stock x", y = "F^W(x)") +
   theme_bw(base_size = 11)
 
@@ -378,7 +380,7 @@ pA <- ggplot(dA, aes(x, grad)) +
            label = "Known F: derivative\n(p−c) − p·F^W(x) = 0 ⇒ x*") +
   annotate("text", x = xstar.k, y = 0, vjust = -1, size = 3.2, color = "#B03A2E", fontface = 2,
            label = "x*") +
-  labs(x = "Stock x", y = "average gradient") +
+  labs(x = "Stock x", y = "expected gradient E[dF/dx]") +
   theme_bw(base_size = 11)
 
 # Unknown F: stochastic gradient search under two stepsize policies
@@ -432,7 +434,9 @@ dD <- do.call(rbind, lapply(showdays, function(n) {
   }
   data.frame(days = n, mu = mugrid, prob = pr, tip = tip)
 }))
-dD$days <- factor(dD$days, levels = showdays, labels = paste(showdays, "days"))
+dD$days <- factor(dD$days, levels = showdays,
+                  labels = ifelse(showdays == 0, "0 days (prior)",
+                                  sprintf("%d days (W = %d)", showdays, W[pmax(showdays, 1)])))
 pD <- ggplot(dD, aes(mu, prob, color = days, group = days)) +
   geom_vline(xintercept = mu, linetype = "dashed", color = "gray40") +
   geom_line(linewidth = 0.9) +
@@ -458,16 +462,65 @@ pE <- ggplot(dE, aes(w, Fw)) +
   geom_step(color = "#8E44AD", linewidth = 1) +
   geom_point_interactive(aes(tooltip = tip, data_id = w), size = 2.4, color = "#8E44AD") +
   annotate("point", x = xstar, y = Fw[ws == xstar], size = 3.5, color = "#8E44AD") +
+  geom_vline(xintercept = W[30], linetype = "dotted", color = "#B03A2E") +
+  annotate("text", x = W[30], y = 0.15, hjust = -0.05, size = 3.2, color = "#B03A2E",
+           label = sprintf("w = %d: demand on day 30\n(last bar of the previous graph)", W[30])) +
   annotate("text", x = -Inf, y = Inf, hjust = -0.05, vjust = 1.6, fontface = 2, size = 3.6,
            label = "Critical fractile\nF^W(x*) = (p−c)/p") +
   labs(x = "w", y = "F^W(w)") +
   theme_bw(base_size = 11)
+
+# Day-by-day decisions over the first 30 days
+ndays <- 30
+dK <- rbind(transform(h[1:ndays, ], rule = "Harmonic (θ=20)", kn = n),
+            transform(kk[1:ndays, ], rule = "Kesten (θ=20)", kn = k))
+dK$stock <- round(dK$x)
+dK$outcome <- ifelse(dK$stock <= dK$w, "sold out", "leftovers")
+dK$profit <- p * pmin(dK$stock, dK$w) - cst * dK$stock
+dK$tip <- sprintf(
+  "%s, day %d: stock x=%.2f (rounded %d), demand W=%d ⇒ %s, profit = %d;  tomorrow x=%.2f",
+  dK$rule, dK$n, dK$x, dK$stock, dK$w, dK$outcome, dK$profit, dK$xnext)
+pDay1 <- ggplot(dK, aes(n)) +
+  geom_col(data = dK[dK$rule == "Kesten (θ=20)", ], aes(y = w), fill = "gray85") +
+  geom_hline(yintercept = qpois(0.4, mu), linetype = "dashed", color = "gray40") +
+  geom_step(aes(y = stock, color = rule), linewidth = 0.9) +
+  geom_point_interactive(aes(y = stock, color = rule, shape = outcome,
+                             tooltip = tip, data_id = paste(rule, n)), size = 2.6) +
+  scale_color_manual(values = c("Harmonic (θ=20)" = "cornflowerblue",
+                                "Kesten (θ=20)" = "indianred")) +
+  scale_shape_manual(values = c("sold out" = 16, leftovers = 1)) +
+  labs(x = "Day", y = "Demand for Pastries", color = NULL, shape = NULL,
+       title = "Stock by stepsize rule (lines) vs. demand (bars); dashed = known-F optimum") +
+  theme_bw(base_size = 11) + theme(legend.position = "bottom")
+
+# Bayesian decision each morning: critical fractile from yesterday's belief
+dBay <- data.frame(n = 1:ndays, w = W[1:ndays])
+dBay$stock <- sapply(1:ndays, function(n) {
+  pr <- posts[[as.character(n - 1)]]
+  Fp <- sapply(ws, function(w) sum(pr * ppois(w, mugrid)))
+  ws[which(Fp >= (p - cst) / p)[1]]
+})
+dBay$mu_hat <- sapply(1:ndays, function(n) sum(posts[[as.character(n - 1)]] * mugrid))
+dBay$outcome <- ifelse(dBay$stock <= dBay$w, "sold out", "leftovers")
+dBay$tip <- sprintf(
+  "Day %d: belief mean μ=%.1f ⇒ stock x=%d (F^W(x) ≥ 0.4), demand W=%d ⇒ %s",
+  dBay$n, dBay$mu_hat, dBay$stock, dBay$w, dBay$outcome)
+pDay2 <- ggplot(dBay, aes(n)) +
+  geom_col_interactive(aes(y = w, tooltip = tip, data_id = n), fill = "gray80") +
+  geom_hline(yintercept = qpois(0.4, mu), linetype = "dashed", color = "gray40") +
+  geom_step(aes(y = stock), color = "#8E44AD", linewidth = 0.9) +
+  geom_point_interactive(aes(y = stock, color = outcome, tooltip = tip, data_id = n), size = 2.6) +
+  scale_color_manual(values = c("sold out" = "#27AE60", leftovers = "#B03A2E")) +
+  labs(x = "Day", y = "Pastries", color = NULL,
+       title = "Belief-based decision: stock (line) vs. demand (bars)") +
+  theme_bw(base_size = 11) + theme(legend.position = "bottom")
 ```
 
 ## If the owner knew demand
 
--   With $F$ known (left), average the gradient over demand: $(p-c) - p\,F^W(x)$ (right)
--   Setting it to zero gives the best stock, $F^W(x^*) = (p-c)/p$
+-   **Demand:** Poisson with mean $\mu = 8$; $F^W$ is its CDF (left)
+-   **Average gradient:** $(p-c) - p\,F^W(x) = 0$ (right) gives $F^W(x^*) = 0.4$
+-   **Decision:** stock $x^* = 7$ every day; nothing is learned
 
 ```{r}
 #| label: example-known-f
@@ -475,21 +528,22 @@ pE <- ggplot(dE, aes(w, Fw)) +
 gi(pF | pA, w = 11)
 ```
 
-## But the owner does not know demand
+## Day 1 to 30: nudging stock each day
 
--   Each day reveals one gradient draw, $\nabla_x F(x^n, W^{n+1})$: $p-c$ if sold out, $-c$ if leftovers
--   The owner nudges stock toward it: $x^{n+1} = \max\{0, x^n + \alpha_n \nabla_x F(x^n, W^{n+1})\}$, shown for the harmonic and Kesten stepsizes ($\theta = 20$)
+-   Start at $x^1 = 0$; each day's sales give one gradient draw: $p-c$ if sold out, $-c$ if leftovers
+-   Update: $x^{n+1} = \max\{0, x^n + \alpha_n \nabla_x F(x^n, W^{n+1})\}$
+-   Lines: harmonic and Kesten stepsizes ($\theta = 20$); hollow points are leftover days
 
 ```{r}
-#| label: example-unknown-f
+#| label: example-daily-gradient
 #| echo: false
-gi(pB)
+gi(pDay1, h = 3.6)
 ```
 
-## What the owner learns about demand
+## What the owner learns about demand each day
 
--   Each day's sales update the belief about the demand mean $\mu$
--   Beliefs start flat and concentrate near the true $\mu = 8$ (dashed) as days accumulate
+-   Assuming Poisson demand with unknown mean $\mu$, each day's sales update the belief about $\mu$
+-   Beliefs start flat (0 days) and concentrate near the true $\mu = 8$
 
 ```{r}
 #| label: example-beliefs
@@ -497,9 +551,21 @@ gi(pB)
 gi(pD)
 ```
 
+## Day 1 to 30: decisions from beliefs
+
+-   No gradient search: Poisson demand, with the belief about $\mu$ updated daily by Bayes' rule
+-   Each morning, stock the smallest $x$ with $F^W(x) \ge (p-c)/p$ under yesterday's belief
+-   Decisions settle near the known-$F$ answer (dashed)
+
+```{r}
+#| label: example-daily-bayes
+#| echo: false
+gi(pDay2, h = 3.6)
+```
+
 ## Learned beliefs recover the critical fractile
 
--   Beliefs imply a demand distribution: $F^W(w) = \sum_k p_k \,\text{Prob}[\text{Pois}(\mu_k) \le w]$
+-   After all days, beliefs imply a demand distribution: $F^W(w) = \sum_k p_k \,\text{Prob}[\text{Pois}(\mu_k) \le w]$
 -   Reading it at $(p-c)/p$ gives the stock level the owner would have computed with $F$ known
 
 ```{r}
